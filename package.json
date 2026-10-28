@@ -1,0 +1,63 @@
+{
+  "name": "diffcap",
+  "version": "0.1.0",
+  "description": "Cap how much an AI coding agent changes before a human looks: a Claude Code PreToolUse hook (and CLI / CI check) that asks or blocks once the working tree passes N changed lines or M files, from git diff --numstat. Cross-platform, zero dependencies.",
+  "keywords": [
+    "claude-code",
+    "hooks",
+    "pretooluse",
+    "ai-agents",
+    "git",
+    "diff",
+    "guardrail",
+    "code-review",
+    "ci",
+    "cli"
+  ],
+  "author": "acus9345",
+  "license": "MIT",
+  "homepage": "https://qlinter.org/more/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/acus9345/diffcap.git"
+  },
+  "bugs": {
+    "url": "https://github.com/acus9345/diffcap/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "diffcap": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@vitest/coverage-v8": "^3.2.7",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.1",
+    "vitest": "^3.2.7"
+  }
+}
