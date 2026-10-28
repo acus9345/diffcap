@@ -131,18 +131,18 @@ async function cmdHook(o: Opts): Promise<number> {
     if (out) process.stdout.write(JSON.stringify(out) + "\n");
   } catch (e) {
     if (e instanceof ConfigError) {
-      // a broken config should be loud, but not block work
-      process.stderr.write(`diffcap: ${e.message}\n`);
-      return 1;
-    }
-    if (e instanceof GitError) {
+      // a broken config should be loud, but never block work (exit 2 would block the edit)
       process.stderr.write(`diffcap: ${e.message}; allowing.\n`);
       return 0;
     }
-    throw e;
+    process.stderr.write(`diffcap: ${(e as Error).message}; allowing.\n`);
+    return 0;
   }
   return 0;
 }
+
+/** In Claude Code exit 2 from a PreToolUse hook blocks the tool call, so hook mode must fail open. */
+const isHookMode = (argv: string[]) => argv.includes("hook");
 
 function cmdStatus(o: Opts): number {
   const root = repoRoot(o.dir);
@@ -209,6 +209,10 @@ async function main(argv: string[]): Promise<number> {
       default: return cmdStatus(o);
     }
   } catch (e) {
+    if (isHookMode(argv)) {
+      console.error(`diffcap: ${(e as Error).message}; allowing (hook mode fails open).`);
+      return 0;
+    }
     if (e instanceof UsageError || e instanceof ConfigError || e instanceof GitError) {
       console.error(`diffcap: ${e.message}`);
       return 2;
@@ -217,7 +221,8 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-main(process.argv.slice(2)).then(
+const argv = process.argv.slice(2);
+main(argv).then(
   (c) => { process.exitCode = c; },
-  (e: unknown) => { console.error(`diffcap: ${(e as Error).message}`); process.exitCode = 2; },
+  (e: unknown) => { console.error(`diffcap: ${(e as Error).message}`); process.exitCode = isHookMode(argv) ? 0 : 2; },
 );

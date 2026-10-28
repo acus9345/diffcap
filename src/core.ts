@@ -72,8 +72,12 @@ export const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]
 
 interface State {
   head: string;
+  /** Projected size we asked about. */
   lines: number;
   files: number;
+  /** Work-tree size at the moment we asked. */
+  beforeLines: number;
+  beforeFiles: number;
 }
 
 function statePath(root: string): string {
@@ -85,7 +89,8 @@ export function readState(root: string): State | undefined {
     const p = statePath(root);
     if (!existsSync(p)) return undefined;
     const s = JSON.parse(readFileSync(p, "utf8")) as Partial<State>;
-    return typeof s.head === "string" && typeof s.lines === "number" && typeof s.files === "number" ? (s as State) : undefined;
+    const num = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+    return typeof s.head === "string" && num(s.lines) && num(s.files) && num(s.beforeLines) && num(s.beforeFiles) ? (s as State) : undefined;
   } catch {
     return undefined;
   }
@@ -97,6 +102,14 @@ function writeState(root: string, s: State): void {
   } catch {
     // read-only git dir: just ask every time
   }
+}
+
+/** Did the edit we asked about land? (tree grew by at least half of the asked-about lines, or gained the asked-about files) */
+export function askLanded(st: State, current: Size): boolean {
+  const askedLines = st.lines - st.beforeLines;
+  const grewLines = current.lines - st.beforeLines;
+  if (askedLines > 0 && grewLines > 0 && grewLines >= Math.ceil(askedLines / 2)) return true;
+  return st.files > st.beforeFiles && current.files >= st.files;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -132,8 +145,9 @@ export function evaluate(input: HookInput, o: EvaluateOptions = {}): Verdict {
   const useState = o.state !== false && c.mode === "ask";
   if (useState) {
     const st = readState(root);
-    // the user said yes last time if the tree has grown to what we asked about; raise the bar from there
-    if (st && st.head === head && current.lines >= st.lines * 0.9 && current.files >= st.files) {
+    // Only an edit that actually landed counts as a "yes": the tree must have grown from its size at ask
+    // time by a real share of what we asked about. A "no" leaves the tree as it was, so the same call asks again.
+    if (st && st.head === head && askLanded(st, current)) {
       const step = c.step ?? Math.max(1, Math.round(c.maxLines / 2));
       limits = { lines: Math.max(limits.lines, st.lines + step), files: Math.max(limits.files, st.files + Math.max(1, Math.round(c.maxFiles / 3))) };
     }
@@ -152,7 +166,7 @@ export function evaluate(input: HookInput, o: EvaluateOptions = {}): Verdict {
   } else {
     reason = `diffcap: the work tree is at ${what} ${vs}. Keep the remaining change small and suggest a checkpoint commit to the user.`;
   }
-  if (useState) writeState(root, { head, lines: projected.lines, files: projected.files });
+  if (useState) writeState(root, { head, lines: projected.lines, files: projected.files, beforeLines: current.lines, beforeFiles: current.files });
   return { action: c.mode, reason, ...base, limits };
 }
 

@@ -133,4 +133,28 @@ describe("evaluate", () => {
     expect(evaluate(writeCall(d, "b.ts", lines(30)), o).action).toBe("ask");
     rmSync(join(d, ".git", "diffcap.json"));
   });
+  it("regression: a declined ask near the cap is not mistaken for approval when the same call is resent", () => {
+    // tree already at 19 changed lines, which is more than 90% of the 21 we will ask about; cap 20
+    const d = repo({ "a.ts": "a\n" });
+    write(d, { "b.ts": lines(19) });
+    const o = { env, overrides: { maxLines: 20 } };
+    const call = edit(d, join(d, "b.ts"), "line 0\n", "x\ny\nline 0\n"); // same file, +2 lines: projected 21
+    expect(evaluate(call, o).action).toBe("ask");
+    // user said No: nothing changed; the agent resends the identical call
+    expect(evaluate(call, o).action).toBe("ask");
+    expect(evaluate(call, o).action).toBe("ask");
+    // now the user says Yes and the edit lands: the cap ratchets up
+    write(d, { "b.ts": "x\ny\n" + lines(19) });
+    expect(evaluate(writeCall(d, "d.ts", lines(2)), o).action).toBe("allow"); // 23 <= 21 + step 10
+  });
+  it("regression: a declined files-cap ask asks again; an old-format state file is ignored", () => {
+    const d = repo({ "a.ts": "a\n" });
+    write(d, { "b.ts": "b\n" });
+    const o = { env, overrides: { maxFiles: 1 } };
+    const call = writeCall(d, "c.ts", "c\n");
+    expect(evaluate(call, o).action).toBe("ask");
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { ".git/diffcap.json": JSON.stringify({ head: gitIn(d, "rev-parse", "HEAD").trim(), lines: 1, files: 1 }) });
+    expect(evaluate(call, o).action).toBe("ask");
+  });
 });

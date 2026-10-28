@@ -63,11 +63,28 @@ describe("diffcap hook", () => {
     const r = run(["hook", "-l", "1"], tmpdir(), payload(join(d), "sub/new.ts", lines(5)));
     expect(JSON.parse(r.stdout)).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
   });
-  it("a broken config is reported on stderr with exit 1 (non-blocking in Claude Code)", () => {
+  it("a broken config is reported on stderr but fails open (exit 0)", () => {
     const d = repo({ ".diffcap.json": JSON.stringify({ maxLine: 5 }) });
     const r = run(["hook"], d, payload(d, "x.ts", "x"));
-    expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/unknown option "maxLine"/);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/unknown option "maxLine".*allowing/);
+  });
+  it.each([[["hook", "--mode", "bogus"]], [["hook", "-l", "lots"]], [["hook", "--wat"]], [["hook", "init"]], [["hook", "-b", "--evil"]], [["--mode", "bogus", "hook"]]])(
+    "regression: usage error %j in hook mode fails open: exit 0, no decision, warning on stderr",
+    (args) => {
+      const d = repo();
+      const r = run(args, d, payload(d, "x.ts", lines(500)));
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toMatch(/^diffcap: .*allowing/);
+    },
+  );
+  it("regression: a bad DIFFCAP_MODE env in hook mode fails open", () => {
+    const d = repo();
+    const r = run(["hook"], d, payload(d, "x.ts", lines(500)), { DIFFCAP_MODE: "bogus" });
+    expect(r.status).toBe(0);
+    expect(r.stderr).toMatch(/allowing/);
   });
 });
 
@@ -102,7 +119,7 @@ describe("diffcap init", () => {
 });
 
 describe("usage", () => {
-  it.each([[["-l", "lots"]], [["--mode", "block"]], [["--wat"]], [["frob"]], [["-b", "--evil"]], [["hook", "init"]]])("%j exits 2", (args) => {
+  it.each([[["-l", "lots"]], [["--mode", "block"]], [["--wat"]], [["frob"]], [["-b", "--evil"]]])("%j exits 2", (args) => {
     const r = run(args, repo());
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/^diffcap: /);

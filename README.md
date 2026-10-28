@@ -1,6 +1,6 @@
 # diffcap
 
-**Cap how much an AI coding agent changes before a human looks.**
+**Cap how much an AI coding agent changes before a human looks.** Unlike commit-time or after-edit diff-size checks (blog recipes, yurukusa's `diff-size-guard`), diffcap stops the edit *before* it lands.
 
 Agents make reviewable changes right up until they don't. One "while I'm here" refactor later you are staring at 1,800 changed lines across 40 files. `diffcap` is a Claude Code `PreToolUse` hook that checks each edit before it happens. If the edit would push the work tree past *N changed lines or M files* since the last commit, the agent has to stop and ask you, or split the work:
 
@@ -35,10 +35,10 @@ Today the options are a line in CLAUDE.md ("keep changes small"), which the mode
   * `ask`: you confirm in Claude Code.
   * `deny`: the agent is told to stop, summarize and checkpoint.
   * `warn`: context is injected for the agent, nothing is blocked.
-* **No ask-fatigue.** Once you approve an overrun, diffcap asks again only after another `step` lines (default: half the cap). A commit resets the count.
+* **No ask-fatigue.** Once you approve an overrun, diffcap asks again only after another `step` lines (default: half the cap). A commit resets the count. Saying **No** never raises the cap: if the agent resends the same edit, you are asked again.
 * **Counts what reviewers read.** Lockfiles, snapshots, minified files, source maps and `dist/`/`build/`/`target/`/`vendor/` are excluded by default, and you can add your own globs. Binary files count as files, not lines.
 * **Cross-platform.** There is no bash or jq dependency. It handles Windows `C:\…` tool paths against git's `C:/…` root (case-insensitive), UNC paths, CRLF, and file names with spaces, tabs or newlines (`-z` parsing).
-* **Fails open.** Not a repo, git missing, or garbage on stdin all mean the edit is allowed. Your agent is never wedged by a guard bug.
+* **Fails open.** Not a repo, git missing, garbage on stdin, a broken config or a bad flag all mean the edit is allowed (exit 0, warning on stderr). `diffcap hook` never exits 2, which Claude Code would treat as "block". Your agent is never wedged by a guard bug.
 
 ## Install
 
@@ -88,7 +88,7 @@ The hook it adds:
 | `exclude` | `[]` | extra globs (`**`, `*`, `?`, `{a,b}`; no `/` means match the basename) |
 | `step` | maxLines / 2 | ask mode: lines allowed past an approved overrun before asking again |
 
-Precedence: flags > env (`DIFFCAP_MAX_LINES`, `DIFFCAP_MAX_FILES`, `DIFFCAP_MODE`, `DIFFCAP_BASE`) > file > defaults. `DIFFCAP_DISABLE=1` turns it off for a session. Unknown keys are errors, so a typo like `maxLine` doesn't silently disable the cap. In hook mode the error is printed to stderr (exit 1), which Claude Code shows without blocking.
+Precedence: flags > env (`DIFFCAP_MAX_LINES`, `DIFFCAP_MAX_FILES`, `DIFFCAP_MODE`, `DIFFCAP_BASE`) > file > defaults. `DIFFCAP_DISABLE=1` turns it off for a session. Unknown keys are errors, so a typo like `maxLine` doesn't silently disable the cap. In hook mode the error is printed to stderr and the edit is allowed (exit 0): the hook fails open on any config, usage or internal error and never exits 2, which Claude Code would treat as "block".
 
 ## CLI
 
@@ -123,7 +123,7 @@ const verdict = evaluate({ tool_name: "Write", cwd: process.cwd(), tool_input: {
 
 * The pending-edit estimate is a line-multiset diff. It is exact for typical edits but can undercount moved lines. The work tree measurement itself is exact (`git diff --numstat`).
 * Only file-editing tools are projected. Changes made through `Bash` (`sed -i`, codegen, `git apply`) are not predicted, but they show up in the work tree total on the next edit and in `diffcap status`.
-* "Approval" is inferred: diffcap assumes you said yes when the tree has grown to the size it asked about. State lives in `.git/diffcap.json`.
+* "Approval" is inferred: hooks are not told your answer, so diffcap counts an ask as approved only once the work tree has actually grown from its pre-ask size by at least half the asked-about lines (or gained the asked-about file). An unrelated edit you make by hand in that window can look like a "yes". State lives in `.git/diffcap.json`.
 * Tested on Linux, with path handling unit-tested against Windows-style inputs. It has not yet been run on a real Windows machine.
 
 ## License
