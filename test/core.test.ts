@@ -269,6 +269,37 @@ describe("approval fingerprint (second audit)", () => {
   });
 });
 
+describe("regression: insert-only edits where new_string contains old_string", () => {
+  const cases = [
+    { name: "single line: foo() -> foo(); bar()", file: "foo()\n" + lines(5), oldS: "foo()", newS: "foo(); bar()" },
+    { name: "multi-line: one line -> that line plus new lines", file: lines(6), oldS: "line 2\n", newS: "line 2\nadded a\nadded b\nadded c\n" },
+  ];
+  const setup = (c: (typeof cases)[number]) => {
+    const d = repo({ "a.ts": c.file });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20, step: 10 } };
+    const call = edit(d, "a.ts", c.oldS, c.newS);
+    expect(evaluate(call, o).action).toBe("ask");
+    return { d, o, call };
+  };
+  for (const c of cases) {
+    it(`${c.name}: after a real application the retry is approved (no re-ask)`, () => {
+      const { d, o, call } = setup(c);
+      write(d, { "a.ts": c.file.replace(c.oldS, c.newS) });
+      expect(evaluate(call, o).action).toBe("allow");
+      expect(readState(d)?.granted).toBeDefined();
+    });
+    it(`${c.name}: an unrelated change still re-asks`, () => {
+      const { d, o, call } = setup(c);
+      write(d, { "b.ts": lines(24, "b") });
+      expect(evaluate(call, o).action).toBe("ask");
+      write(d, { "a.ts": c.file + "unrelated()\n" }); // same file, but not the requested insertion
+      expect(evaluate(call, o).action).toBe("ask");
+      expect(readState(d)?.granted).toBeUndefined();
+    });
+  }
+});
+
 describe("fingerprint unit", () => {
   it("directions follow what a single replacement does to each count", () => {
     expect(directions("a", "b")).toEqual({ newDir: 1, oldDir: -1 });
