@@ -37,7 +37,7 @@ function readText(file: string): string | undefined {
   }
 }
 
-function countOccurrences(hay: string, needle: string): number {
+export function countOccurrences(hay: string, needle: string): number {
   if (!needle) return 0;
   let n = 0;
   for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) n++;

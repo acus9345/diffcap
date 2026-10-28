@@ -1,7 +1,8 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { evaluate, hookOutput, measure } from "../src/core.js";
+import { evaluate, hookOutput, measure, readState } from "../src/core.js";
+import { applied, directions, fingerprint } from "../src/fingerprint.js";
 import { resolveConfig } from "../src/config.js";
 import { gitIn, lines, repo, write } from "./helpers.js";
 
@@ -156,5 +157,134 @@ describe("evaluate", () => {
     expect(evaluate(call, o).action).toBe("ask");
     write(d, { ".git/diffcap.json": JSON.stringify({ head: gitIn(d, "rev-parse", "HEAD").trim(), lines: 1, files: 1 }) });
     expect(evaluate(call, o).action).toBe("ask");
+  });
+});
+
+describe("approval fingerprint (second audit)", () => {
+  // cap 20; tree starts at 15 changed lines in b.ts; the asked edit adds 8 lines to a.ts
+  const setup = (step = 10) => {
+    const d = repo({ "a.ts": lines(10), "other.ts": lines(5) });
+    write(d, { "b.ts": lines(15, "b") });
+    const o = { env, overrides: { maxLines: 20, step } };
+    const call = edit(d, "a.ts", "line 3", "LINE 3\n" + lines(7, "added").trimEnd());
+    expect(evaluate(call, o).action).toBe("ask");
+    return { d, o, call };
+  };
+  const real = (d: string) => write(d, { "a.ts": lines(10).replace("line 3", "LINE 3\n" + lines(7, "added").trimEnd()) });
+  // a 6-line new file: over the base cap from 15 changed lines, but within an approved step (24 + 10)
+  const probe = (d: string) => writeCall(d, "probe.ts", lines(6, "p"));
+
+  it("regression: +1 line in another file is not approval; the retry asks again", () => {
+    const { d, o, call } = setup();
+    write(d, { "other.ts": lines(5) + "one more\n" });
+    expect(evaluate(call, o).action).toBe("ask");
+    expect(evaluate(probe(d), o).action).toBe("ask");
+  });
+  it("regression: +15 lines elsewhere is not approval", () => {
+    const { d, o, call } = setup(30); // with a big step, a mistaken "yes" would let the retry through (39 <= 24 + 30)
+    write(d, { "b.ts": lines(30, "b") });
+    expect(evaluate(call, o).action).toBe("ask");
+  });
+  it("regression: a different new file is not approval", () => {
+    const { d, o, call } = setup();
+    write(d, { "sneaky.ts": lines(8, "s") });
+    expect(evaluate(call, o).action).toBe("ask");
+  });
+  it("regression: even the right file with different content is not approval", () => {
+    const { d, o, call } = setup();
+    write(d, { "a.ts": lines(10) + lines(8, "unrelated") });
+    expect(evaluate(call, o).action).toBe("ask");
+  });
+  it("a genuinely applied edit is approval: the cap ratchets and stays raised until a commit", () => {
+    const { d, o } = setup();
+    real(d);
+    expect(evaluate(probe(d), o).action).toBe("allow"); // 15 + 9 + 6 = 30 <= 24 + 10
+    write(d, { "a.ts": lines(10) }); // later edits to the same file do not revoke the approval
+    expect(readState(d)?.granted).toEqual({ lines: 34, files: 7 });
+    gitIn(d, "add", "-A");
+    gitIn(d, "commit", "-qm", "checkpoint");
+    expect(readState(d)).toBeDefined();
+    expect(evaluate(writeCall(d, "z.ts", lines(25)), o).action).toBe("ask"); // reset by the commit
+  });
+  it("regression: a pre-existing new_string plus an unrelated change is not approval", () => {
+    // new_string "import x;" already appears in the file, so "file contains new_string" is trivially true
+    const d = repo({ "a.ts": "import x;\n" + lines(5) });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20 } };
+    const call = edit(d, "a.ts", "line 2", "import x;");
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "b.ts": lines(25, "b") }); // unrelated
+    expect(evaluate(call, o).action).toBe("ask");
+  });
+  it("regression: old_string removed by an unrelated rewrite (new_string count unchanged) is not approval", () => {
+    const d = repo({ "a.ts": "import x;\n" + lines(5) });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20 } };
+    const call = edit(d, "a.ts", "line 2", "import x;");
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "a.ts": ("import x;\n" + lines(5)).replace("line 2", "something else") });
+    expect(evaluate(call, o).action).toBe("ask");
+  });
+  it("a real application with a pre-existing new_string is approval (new count up AND old count down)", () => {
+    const d = repo({ "a.ts": "import x;\n" + lines(5) });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20, step: 10 } };
+    expect(evaluate(edit(d, "a.ts", "line 2", "import x;"), o).action).toBe("ask");
+    write(d, { "a.ts": ("import x;\n" + lines(5)).replace("line 2", "import x;") });
+    expect(evaluate(writeCall(d, "probe.ts", "p\n"), o).action).toBe("allow");
+  });
+  it("Write approval needs the exact requested content", () => {
+    const d = repo({ "a.ts": "a\n" });
+    const o = { env, overrides: { maxLines: 10, step: 10 } };
+    const call = writeCall(d, "b.ts", lines(12));
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "b.ts": lines(12, "different") });
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "b.ts": lines(12) });
+    expect(evaluate(writeCall(d, "c.ts", "c\n"), o).action).toBe("allow");
+  });
+  it("MultiEdit needs every edit applied", () => {
+    const d = repo({ "a.ts": lines(10) });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20 } };
+    const call = { tool_name: "MultiEdit", cwd: d, tool_input: { file_path: "a.ts", edits: [{ old_string: "line 1\n", new_string: "one\nuno\n" }, { old_string: "line 5\n", new_string: "five\ncinco\n" }] } };
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "a.ts": lines(10).replace("line 1\n", "one\nuno\n") }); // only the first edit
+    const fp = readState(d)?.pending?.fp;
+    expect(fp && applied(fp)).toBe(false);
+    write(d, { "a.ts": lines(10).replace("line 1\n", "one\nuno\n").replace("line 5\n", "five\ncinco\n") });
+    expect(evaluate(writeCall(d, "p.ts", "p\n"), o).action).toBe("allow");
+  });
+  it("NotebookEdit approval needs the new cell source in the notebook", () => {
+    const nb = (cells: string[]) => JSON.stringify({ cells: cells.map((c) => ({ cell_type: "code", source: c.split(/(?<=\n)/) })), nbformat: 4, nbformat_minor: 5, metadata: {} });
+    const d = repo({ "n.ipynb": nb(["print(1)\n"]) });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20 } };
+    const call = { tool_name: "NotebookEdit", cwd: d, tool_input: { notebook_path: "n.ipynb", new_source: "a = 1\nb = 2\nprint(a + b)", edit_mode: "insert" } };
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "n.ipynb": nb(["print(1)\n", "x = 0\n"]) });
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "n.ipynb": nb(["print(1)\n", "a = 1\nb = 2\nprint(a + b)\n"]) });
+    expect(evaluate(writeCall(d, "p.ts", "p\n"), o).action).toBe("allow");
+  });
+});
+
+describe("fingerprint unit", () => {
+  it("directions follow what a single replacement does to each count", () => {
+    expect(directions("a", "b")).toEqual({ newDir: 1, oldDir: -1 });
+    expect(directions("foo", "foo bar")).toEqual({ newDir: 1, oldDir: 0 }); // old survives inside new
+    expect(directions("foo bar", "foo")).toEqual({ newDir: 0, oldDir: -1 }); // new was inside old
+    expect(directions("x", "")).toEqual({ newDir: 0, oldDir: -1 });
+    expect(directions("same", "same")).toEqual({ newDir: 0, oldDir: 0 });
+  });
+  it("a no-op Write or Edit is never approval", () => {
+    const d = repo({ "a.ts": "a\n" });
+    const f = join(d, "a.ts");
+    const w = fingerprint("Write", { content: "a\n" }, f);
+    expect(w && applied(w)).toBe(false);
+    const e = fingerprint("Edit", { old_string: "a", new_string: "a" }, f);
+    expect(e && applied(e)).toBe(false);
+    const gone = fingerprint("Write", { content: "b\n" }, join(d, "missing.ts"));
+    expect(gone && applied(gone)).toBe(false);
   });
 });

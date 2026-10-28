@@ -4,6 +4,7 @@ import { DEFAULT_EXCLUDES, envConfig, loadFileConfig, resolveConfig, type Config
 import { gitDir, headSha, repoRoot, workingChanges, type FileChange } from "./git.js";
 import { globToRegExp, isAbsoluteAny, matchesAny, normalize, relativeTo } from "./paths.js";
 import { pendingChange, type PendingChange } from "./pending.js";
+import { applied, fingerprint, isFingerprint, type Fingerprint } from "./fingerprint.js";
 
 export interface Size {
   lines: number;
@@ -70,27 +71,41 @@ export interface EvaluateOptions {
 
 export const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
-interface State {
+export interface State {
   head: string;
-  /** Projected size we asked about. */
-  lines: number;
-  files: number;
-  /** Work-tree size at the moment we asked. */
-  beforeLines: number;
-  beforeFiles: number;
+  /** Raised limits from the last approved overrun (kept until the next commit). */
+  granted?: Size;
+  /** The overrun we last asked about and have not yet seen land. */
+  pending?: { lines: number; files: number; fp: Fingerprint };
 }
 
 function statePath(root: string): string {
   return join(gitDir(root), "diffcap.json");
 }
 
+const isSize = (x: unknown): x is Size => {
+  const s = x as Partial<Size> | undefined;
+  return !!s && typeof s === "object" && Number.isFinite(s.lines) && Number.isFinite(s.files);
+};
+
 export function readState(root: string): State | undefined {
   try {
     const p = statePath(root);
     if (!existsSync(p)) return undefined;
-    const s = JSON.parse(readFileSync(p, "utf8")) as Partial<State>;
-    const num = (x: unknown) => typeof x === "number" && Number.isFinite(x);
-    return typeof s.head === "string" && num(s.lines) && num(s.files) && num(s.beforeLines) && num(s.beforeFiles) ? (s as State) : undefined;
+    const s = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+    if (typeof s.head !== "string") return undefined;
+    const st: State = { head: s.head };
+    if (s.granted !== undefined) {
+      if (!isSize(s.granted)) return undefined;
+      st.granted = { lines: s.granted.lines, files: s.granted.files };
+    }
+    if (s.pending !== undefined) {
+      const pd = s.pending as Record<string, unknown>;
+      if (!isSize(pd) || !isFingerprint(pd.fp)) return undefined;
+      st.pending = { lines: pd.lines, files: pd.files, fp: pd.fp };
+    }
+    // Files from older versions (no granted/pending) carry nothing we can trust.
+    return st.granted || st.pending ? st : undefined;
   } catch {
     return undefined;
   }
@@ -102,14 +117,6 @@ function writeState(root: string, s: State): void {
   } catch {
     // read-only git dir: just ask every time
   }
-}
-
-/** Did the edit we asked about land? (tree grew by at least half of the asked-about lines, or gained the asked-about files) */
-export function askLanded(st: State, current: Size): boolean {
-  const askedLines = st.lines - st.beforeLines;
-  const grewLines = current.lines - st.beforeLines;
-  if (askedLines > 0 && grewLines > 0 && grewLines >= Math.ceil(askedLines / 2)) return true;
-  return st.files > st.beforeFiles && current.files >= st.files;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -143,14 +150,20 @@ export function evaluate(input: HookInput, o: EvaluateOptions = {}): Verdict {
 
   const head = headSha(root) ?? "unborn";
   const useState = o.state !== false && c.mode === "ask";
+  let st: State | undefined;
   if (useState) {
-    const st = readState(root);
-    // Only an edit that actually landed counts as a "yes": the tree must have grown from its size at ask
-    // time by a real share of what we asked about. A "no" leaves the tree as it was, so the same call asks again.
-    if (st && st.head === head && askLanded(st, current)) {
+    st = readState(root);
+    if (st && st.head !== head) st = undefined; // a commit (or checkout) resets everything
+    // An ask counts as "yes" only when that exact edit is now in its file (see fingerprint.ts). A "no", or any
+    // unrelated change elsewhere (even by the agent through Bash), leaves the fingerprint unmatched, so we ask again.
+    if (st?.pending && applied(st.pending.fp)) {
       const step = c.step ?? Math.max(1, Math.round(c.maxLines / 2));
-      limits = { lines: Math.max(limits.lines, st.lines + step), files: Math.max(limits.files, st.files + Math.max(1, Math.round(c.maxFiles / 3))) };
+      const fstep = Math.max(1, Math.round(c.maxFiles / 3));
+      const g = st.granted ?? { lines: 0, files: 0 };
+      st = { head, granted: { lines: Math.max(g.lines, st.pending.lines + step), files: Math.max(g.files, st.pending.files + fstep) } };
+      writeState(root, st);
     }
+    if (st?.granted) limits = { lines: Math.max(limits.lines, st.granted.lines), files: Math.max(limits.files, st.granted.files) };
   }
   const overLines = projected.lines > limits.lines && lineCount(pend, c) > 0;
   const overFiles = projected.files > limits.files && !already;
@@ -166,7 +179,11 @@ export function evaluate(input: HookInput, o: EvaluateOptions = {}): Verdict {
   } else {
     reason = `diffcap: the work tree is at ${what} ${vs}. Keep the remaining change small and suggest a checkpoint commit to the user.`;
   }
-  if (useState) writeState(root, { head, lines: projected.lines, files: projected.files, beforeLines: current.lines, beforeFiles: current.files });
+  if (useState) {
+    const fp = fingerprint(tool, ti, abs(pend.file));
+    // Without a fingerprint we cannot recognise approval later; we simply ask again next time.
+    writeState(root, { head, ...(st?.granted ? { granted: st.granted } : {}), ...(fp ? { pending: { lines: projected.lines, files: projected.files, fp } } : {}) });
+  }
   return { action: c.mode, reason, ...base, limits };
 }
 

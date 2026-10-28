@@ -35,7 +35,7 @@ Today the options are a line in CLAUDE.md ("keep changes small"), which the mode
   * `ask`: you confirm in Claude Code.
   * `deny`: the agent is told to stop, summarize and checkpoint.
   * `warn`: context is injected for the agent, nothing is blocked.
-* **No ask-fatigue.** Once you approve an overrun, diffcap asks again only after another `step` lines (default: half the cap). A commit resets the count. Saying **No** never raises the cap: if the agent resends the same edit, you are asked again.
+* **No ask-fatigue.** Once you approve an overrun, diffcap asks again only after another `step` lines (default: half the cap). A commit resets the count. Saying **No** never raises the cap: approval is recognised only when the exact edit you were asked about shows up in its file, so if the agent resends it, or changes other files instead, you are asked again.
 * **Counts what reviewers read.** Lockfiles, snapshots, minified files, source maps and `dist/`/`build/`/`target/`/`vendor/` are excluded by default, and you can add your own globs. Binary files count as files, not lines.
 * **Cross-platform.** There is no bash or jq dependency. It handles Windows `C:\…` tool paths against git's `C:/…` root (case-insensitive), UNC paths, CRLF, and file names with spaces, tabs or newlines (`-z` parsing).
 * **Fails open.** Not a repo, git missing, garbage on stdin, a broken config or a bad flag all mean the edit is allowed (exit 0, warning on stderr). `diffcap hook` never exits 2, which Claude Code would treat as "block". Your agent is never wedged by a guard bug.
@@ -123,7 +123,13 @@ const verdict = evaluate({ tool_name: "Write", cwd: process.cwd(), tool_input: {
 
 * The pending-edit estimate is a line-multiset diff. It is exact for typical edits but can undercount moved lines. The work tree measurement itself is exact (`git diff --numstat`).
 * Only file-editing tools are projected. Changes made through `Bash` (`sed -i`, codegen, `git apply`) are not predicted, but they show up in the work tree total on the next edit and in `diffcap status`.
-* "Approval" is inferred: hooks are not told your answer, so diffcap counts an ask as approved only once the work tree has actually grown from its pre-ask size by at least half the asked-about lines (or gained the asked-about file). An unrelated edit you make by hand in that window can look like a "yes". State lives in `.git/diffcap.json`.
+* "Approval" is inferred, because hooks are not told your answer. When diffcap asks, it records a fingerprint of that edit: the target file plus a hash of the content for `Write`; the before-counts of each `old_string`/`new_string` for `Edit`/`MultiEdit`; the new cell source for `NotebookEdit`. The ask counts as a "yes" only when the file holds exactly the requested content (`Write`), or when, for every edit, the `new_string` count went up *and* the `old_string` count went down (`Edit`/`MultiEdit`). For `NotebookEdit`, a cell with the new source must appear (for a delete, the cell count must drop). Changes anywhere else never count, whether by hand or by the agent through `Bash`, so the retry asks again. What remains:
+  * If the same text lands in that file another way (say the agent applies it with `sed` after you said No), that looks like a "yes". The requested change did land, just not through the prompt.
+  * For `Edit`/`MultiEdit`, an unrelated rewrite of the *same file* that happens to add one more `new_string` and remove one `old_string` for every edit would also pass.
+  * When one string contains the other (e.g. `foo` → `foo bar`), only the count that a real edit changes is checked.
+  * `MultiEdit` edits that overlap each other may go unrecognised. That errs toward asking again.
+  * Only the most recent ask is tracked. An approval lasts until the next commit.
+  * State, including the asked-about edit strings, lives in `.git/diffcap.json`, which is never committed.
 * Tested on Linux, with path handling unit-tested against Windows-style inputs. It has not yet been run on a real Windows machine.
 
 ## License
