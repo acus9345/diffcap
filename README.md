@@ -128,6 +128,9 @@ const verdict = evaluate({ tool_name: "Write", cwd: process.cwd(), tool_input: {
   * For `Edit`/`MultiEdit`, an unrelated rewrite of the *same file* that happens to add one more `new_string` and remove one `old_string` for every edit would also pass.
   * When one string contains the other (e.g. `foo` → `foo bar`), only the count that a real edit changes is checked.
   * `MultiEdit` edits that overlap each other may go unrecognised. That errs toward asking again.
+  * Fail-safe cases (an extra ask, never an edit let through):
+    * If a formatter (prettier, format-on-save) rewrites the file right after an approved edit, the exact requested text may no longer be there. diffcap then asks a second time.
+    * An insert-only edit that repeats text sitting right next to it (e.g. `old_string` `init();` → `new_string` `init();` + `foo();` when the next line is already `foo();`) is not recognised as approval. The text already occurs there, so its count does not go up, and diffcap asks again. Duplicating text that sits elsewhere in the file is recognised normally.
   * Only the most recent ask is tracked. An approval lasts until the next commit.
   * State, including the asked-about edit strings, lives in `.git/diffcap.json`, which is never committed.
 * Tested on Linux, with path handling unit-tested against Windows-style inputs. It has not yet been run on a real Windows machine.

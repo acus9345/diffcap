@@ -300,6 +300,36 @@ describe("regression: insert-only edits where new_string contains old_string", (
   }
 });
 
+describe("documented fail-safe cases (extra ask, never a pass)", () => {
+  const o = { env, overrides: { maxLines: 20, step: 10 } };
+  it("a formatter rewriting the file after an approved edit makes diffcap ask again", () => {
+    const d = repo({ "a.ts": "const a=1\n" + lines(5) });
+    write(d, { "b.ts": lines(20, "b") });
+    const call = edit(d, "a.ts", "const a=1", "const a={b:1}");
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "a.ts": "const a = { b: 1 };\n" + lines(5) }); // edit applied, then formatted
+    expect(evaluate(call, o).action).toBe("ask");
+    expect(readState(d)?.granted).toBeUndefined();
+  });
+  it("an insert that repeats the text right next to it is not recognised, so diffcap asks again", () => {
+    const d = repo({ "a.ts": "init();\nfoo();\nend();\n" });
+    write(d, { "b.ts": lines(20, "b") });
+    const call = edit(d, "a.ts", "init();\n", "init();\nfoo();\n");
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "a.ts": "init();\nfoo();\nfoo();\nend();\n" }); // really applied
+    expect(evaluate(call, o).action).toBe("ask");
+    expect(readState(d)?.granted).toBeUndefined();
+  });
+  it("...while duplicating text that sits elsewhere is recognised", () => {
+    const d = repo({ "a.ts": "init();\nx();\nfoo();\n" });
+    write(d, { "b.ts": lines(20, "b") });
+    const call = edit(d, "a.ts", "init();\n", "init();\nfoo();\n");
+    expect(evaluate(call, o).action).toBe("ask");
+    write(d, { "a.ts": "init();\nfoo();\nx();\nfoo();\n" });
+    expect(evaluate(call, o).action).toBe("allow");
+  });
+});
+
 describe("fingerprint unit", () => {
   it("directions follow what a single replacement does to each count", () => {
     expect(directions("a", "b")).toEqual({ newDir: 1, oldDir: -1 });
