@@ -11,7 +11,7 @@ const run = (args: string[], cwd: string, input?: string, env: Record<string, st
   spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", input: input ?? "", env: { ...process.env, ...env } });
 
 beforeAll(() => {
-  execFileSync("npx", ["tsc", "-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
+  execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.build.json"], { cwd: root, stdio: "inherit" });
 });
 
 describe("diffcap status", () => {
