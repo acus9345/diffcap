@@ -116,6 +116,18 @@ describe("diffcap init", () => {
     expect(r.status).toBe(2);
     expect(readFileSync(join(d, ".claude", "settings.json"), "utf8")).toBe("{ // comment\n}");
   });
+  it.each(["null", "[]", JSON.stringify({ hooks: [] }), JSON.stringify({ hooks: { PreToolUse: {} } })])(
+    "refuses to touch malformed settings shape %s",
+    (raw) => {
+      const d = repo();
+      mkdirSync(join(d, ".claude"));
+      writeFileSync(join(d, ".claude", "settings.json"), raw);
+      const r = run(["init", "--write"], d);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/not touching it/);
+      expect(readFileSync(join(d, ".claude", "settings.json"), "utf8")).toBe(raw);
+    },
+  );
 });
 
 describe("usage", () => {

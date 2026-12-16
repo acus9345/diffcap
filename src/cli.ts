@@ -119,7 +119,7 @@ async function cmdHook(o: Opts): Promise<number> {
   let input: HookInput;
   try {
     input = JSON.parse(raw) as HookInput;
-    if (!input || typeof input !== "object") throw new Error("not an object");
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("not an object");
   } catch {
     process.stderr.write("diffcap: hook expects the Claude Code PreToolUse JSON on stdin; allowing.\n");
     return 0; // fail open: never wedge the agent on our own bug
@@ -178,13 +178,24 @@ function cmdInit(o: Opts): number {
   const file = join(dir, o.local ? "settings.local.json" : "settings.json");
   let settings: Record<string, unknown> = {};
   if (existsSync(file)) {
+    let parsed: unknown;
     try {
-      settings = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      parsed = JSON.parse(readFileSync(file, "utf8"));
     } catch (e) {
       throw new UsageError(`${file} is not valid JSON (${(e as Error).message}); not touching it`);
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new UsageError(`${file} must contain a JSON object; not touching it`);
+    }
+    settings = parsed as Record<string, unknown>;
   }
-  const hooks = (settings.hooks ??= {}) as Record<string, unknown[]>;
+  if (settings.hooks !== undefined && (!settings.hooks || typeof settings.hooks !== "object" || Array.isArray(settings.hooks))) {
+    throw new UsageError(`${file} has a non-object "hooks" field; not touching it`);
+  }
+  const hooks = (settings.hooks ??= {}) as Record<string, unknown>;
+  if (hooks.PreToolUse !== undefined && !Array.isArray(hooks.PreToolUse)) {
+    throw new UsageError(`${file} has a non-array "hooks.PreToolUse" field; not touching it`);
+  }
   const pre = (hooks.PreToolUse ??= []) as { hooks?: { command?: string }[] }[];
   const existing = pre.find((g) => g.hooks?.some((h) => /(^|\s|\/)diffcap(\.js)?\s+hook\b/.test(h.command ?? "")));
   if (existing) {
