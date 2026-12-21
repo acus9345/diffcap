@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DEFAULT_EXCLUDES, envConfig, loadFileConfig, resolveConfig, type Config } from "./config.js";
 import { gitDir, headSha, repoRoot, workingChanges, type FileChange } from "./git.js";
 import { globToRegExp, isAbsoluteAny, matchesAny, normalize, relativeTo } from "./paths.js";
@@ -119,6 +119,22 @@ function writeState(root: string, s: State): void {
   }
 }
 
+/** Real path of `p`, resolving its deepest existing ancestor (the file itself may not exist yet). */
+function canonical(p: string): string {
+  const rest: string[] = [];
+  let cur = p;
+  for (;;) {
+    try {
+      return normalize([realpathSync.native(cur), ...rest].join("/"));
+    } catch {
+      const up = dirname(cur);
+      if (up === cur) return normalize(p);
+      rest.unshift(basename(cur));
+      cur = up;
+    }
+  }
+}
+
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** Decide what to do about one PreToolUse call. Never throws for git problems: fails open with `skipped`. */
@@ -135,7 +151,8 @@ export function evaluate(input: HookInput, o: EvaluateOptions = {}): Verdict {
   const abs = (p: string) => (isAbsoluteAny(p) ? p : join(cwd, p));
   const pend = pendingChange(tool, ti, abs);
   if (!pend) return { action: "allow", skipped: "no file path in tool input" };
-  const rel = relativeTo(root, pend.file, cwd);
+  // git prints the real path; the agent may pass one through a symlink (macOS /var -> /private/var) or a Windows 8.3 short name
+  const rel = relativeTo(root, pend.file, cwd) ?? relativeTo(root, canonical(abs(pend.file)));
   if (rel === undefined) return { action: "allow", skipped: `${pend.file} is outside the repository` };
   if (matchesAny(rel, excludeMatchers(c))) return { action: "allow", skipped: `${rel} is excluded` };
 

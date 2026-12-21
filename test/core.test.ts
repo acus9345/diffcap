@@ -1,5 +1,6 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { evaluate, hookOutput, measure, readState } from "../src/core.js";
 import { applied, directions, fingerprint } from "../src/fingerprint.js";
@@ -92,6 +93,15 @@ describe("evaluate", () => {
     expect(evaluate(writeCall(d, "x.ts", big), { env: { DIFFCAP_DISABLE: "1" }, overrides: { maxLines: 1 } }).skipped).toMatch(/DIFFCAP_DISABLE/);
     expect(evaluate({ tool_name: "Edit", cwd: d, tool_input: {} }, { env }).skipped).toMatch(/no file path/);
     expect(evaluate({}, { env }).action).toBe("allow");
+  });
+  it("regression: a path through a symlink or junction to the repo still counts (git reports the real path)", () => {
+    const d = repo({ "a.ts": "a\n" });
+    const link = join(mkdtempSync(join(tmpdir(), "diffcap-link-")), "repo");
+    symlinkSync(d, link, process.platform === "win32" ? "junction" : "dir");
+    const v = evaluate(writeCall(link, join(link, "new.ts"), lines(50)), { env, overrides: { maxLines: 10 } });
+    expect(v.skipped).toBeUndefined();
+    expect(v.action).not.toBe("allow");
+    expect(evaluate(writeCall(link, "pnpm-lock.yaml", lines(50)), { env, overrides: { maxLines: 1 } }).skipped).toMatch(/excluded/);
   });
   it("edits that only delete or keep size never trigger the line cap", () => {
     const d = repo({ "a.ts": lines(20) });
