@@ -34,7 +34,7 @@
     }
   },
   "bin": {
-    "diffcap": "./dist/cli.js"
+    "diffcap": "dist/cli.js"
   },
   "files": [
     "dist",
