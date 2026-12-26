@@ -75,12 +75,36 @@ export interface DiffOptions {
   untracked?: boolean;
 }
 
+/** Where HEAD branched off from `ref`, so commits that landed on `ref` since then don't count. */
+function mergeBase(root: string, ref: string): string {
+  try {
+    return git(["merge-base", ref, "HEAD"], root).trim() || ref;
+  } catch {
+    return ref; // unrelated histories, a shallow clone, or a tree
+  }
+}
+
+/** Would `git diff` or the untracked file list ever show this path? */
+export function isVisible(root: string, path: string, untracked: boolean): boolean {
+  const matches = (args: string[]) => {
+    try {
+      return git([...args, "--", path], root) !== "";
+    } catch {
+      return false;
+    }
+  };
+  if (matches(["--literal-pathspecs", "ls-files", "-z"])) return true;
+  return untracked && !matches(["check-ignore"]);
+}
+
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /** Everything changed in the work tree relative to `base`, including untracked files. */
 export function workingChanges(root: string, o: DiffOptions = {}): FileChange[] {
   let base = o.base ?? "HEAD";
-  if (base === "HEAD" && !headSha(root)) base = EMPTY_TREE;
+  if (base === "HEAD") {
+    if (!headSha(root)) base = EMPTY_TREE;
+  } else base = mergeBase(root, base);
   const tracked = parseNumstat(git(["-c", "core.quotepath=off", "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules", base, "--"], root));
   if (o.untracked === false) return tracked;
   const seen = new Set(tracked.map((c) => c.path));

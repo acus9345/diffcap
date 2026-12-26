@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DEFAULT_EXCLUDES, envConfig, loadFileConfig, resolveConfig, type Config } from "./config.js";
-import { gitDir, headSha, repoRoot, workingChanges, type FileChange } from "./git.js";
+import { gitDir, headSha, isVisible, repoRoot, workingChanges, type FileChange } from "./git.js";
 import { globToRegExp, isAbsoluteAny, matchesAny, normalize, relativeTo } from "./paths.js";
 import { pendingChange, type PendingChange } from "./pending.js";
 import { applied, fingerprint, isFingerprint, type Fingerprint } from "./fingerprint.js";
@@ -185,6 +185,7 @@ export function evaluate(input: HookInput, o: EvaluateOptions = {}): Verdict {
   const overLines = projected.lines > limits.lines && lineCount(pend, c) > 0;
   const overFiles = projected.files > limits.files && !already;
   if (!overLines && !overFiles) return { action: "allow", ...base, limits };
+  if (!already && !isVisible(root, rel, c.untracked)) return { action: "allow", skipped: `${rel} is ${c.untracked ? "ignored by git" : "not tracked by git"}` };
 
   const what = [overLines ? `${plural(projected.lines, "changed line")} (cap ${limits.lines})` : "", overFiles ? `${plural(projected.files, "changed file")} (cap ${limits.files})` : ""].filter(Boolean).join(" and ");
   const vs = c.base === "HEAD" ? "since the last commit" : `vs ${c.base}`;

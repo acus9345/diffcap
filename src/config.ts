@@ -84,7 +84,7 @@ export function loadFileConfig(root: string): { config: Partial<Config>; file?: 
   const f = join(root, ".diffcap.json");
   const read = (p: string): unknown => {
     try {
-      return JSON.parse(readFileSync(p, "utf8"));
+      return JSON.parse(readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
     } catch (e) {
       throw new ConfigError(`${p}: ${(e as Error).message}`);
     }

@@ -43,6 +43,9 @@ describe("paths (host-independent)", () => {
     expect(t("src/*.ts", "src/a/b.ts")).toBe(false);
     expect(t("*.{png,jpg}", "img/a.jpg")).toBe(true);
     expect(t("docs/", "docs/x.md")).toBe(true);
+    expect(t("{docs/**,gen?.ts}", "docs/a/b.md")).toBe(true);
+    expect(t("{docs/**,gen?.ts}", "gen1.ts")).toBe(true);
+    expect(t("{docs/**,gen?.ts}", "gen.ts")).toBe(false);
     expect(t("a?c.txt", "abc.txt")).toBe(true);
     expect(t("a.txt", "xa.txt")).toBe(false);
     expect(t("generated\\**", "generated/x.ts")).toBe(true);

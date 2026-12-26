@@ -29,9 +29,13 @@ export function lineDelta(before: string, after: string): { added: number; delet
   return { added, deleted };
 }
 
-function readText(file: string): string | undefined {
+/** Edit tools match on \n even when the file on disk has CRLF line endings. */
+export const toLf = (s: string): string => s.replace(/\r\n/g, "\n");
+
+/** A file's text with LF line endings, or undefined when it can't be read. */
+export function readText(file: string): string | undefined {
   try {
-    return readFileSync(file, "utf8");
+    return toLf(readFileSync(file, "utf8"));
   } catch {
     return undefined;
   }
@@ -63,7 +67,7 @@ export function pendingChange(tool: string, input: Record<string, unknown>, reso
       let times = 1;
       if (input.replace_all === true) {
         const text = readText(resolve(file));
-        times = text !== undefined ? Math.max(1, countOccurrences(text, str(input.old_string))) : 1;
+        times = text !== undefined ? Math.max(1, countOccurrences(text, toLf(str(input.old_string)))) : 1;
       }
       return { file, added: d.added * times, deleted: d.deleted * times };
     }

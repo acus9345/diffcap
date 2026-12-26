@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { countOccurrences } from "./pending.js";
+import { countOccurrences, readText, toLf } from "./pending.js";
 
 /**
  * What an asked-about edit would leave behind in its file, recorded when diffcap asks.
@@ -24,14 +23,6 @@ export interface EditPrint {
 }
 
 export const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
-
-function readText(file: string): string | undefined {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return undefined;
-  }
-}
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -57,14 +48,14 @@ function notebookCells(text: string | undefined): string[] | undefined {
   }
 }
 
-const normCell = (s: string): string => s.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+const normCell = (s: string): string => toLf(s).replace(/\n+$/, "");
 
 /** Record the asked-about edit. `file` is the resolved path. */
 export function fingerprint(tool: string, input: Record<string, unknown>, file: string): Fingerprint | undefined {
   const text = readText(file);
   switch (tool) {
     case "Write":
-      return { kind: "write", file, before: text === undefined ? null : sha256(text), after: sha256(str(input.content)) };
+      return { kind: "write", file, before: text === undefined ? null : sha256(text), after: sha256(toLf(str(input.content))) };
     case "Edit":
     case "MultiEdit": {
       const raw = tool === "Edit" ? [input] : Array.isArray(input.edits) ? (input.edits as unknown[]) : [];
@@ -72,7 +63,7 @@ export function fingerprint(tool: string, input: Record<string, unknown>, file: 
       for (const e of raw) {
         if (!e || typeof e !== "object") continue;
         const r = e as Record<string, unknown>;
-        const oldString = str(r.old_string), newString = str(r.new_string);
+        const oldString = toLf(str(r.old_string)), newString = toLf(str(r.new_string));
         const body = text ?? "";
         edits.push({ oldString, newString, oldBefore: countOccurrences(body, oldString), newBefore: countOccurrences(body, newString), ...directions(oldString, newString) });
       }

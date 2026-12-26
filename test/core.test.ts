@@ -43,6 +43,19 @@ describe("measure", () => {
     expect(measure(d, resolveConfig({})).lines).toBe(0);
     expect(measure(d, resolveConfig({ base: "main" })).lines).toBe(2);
   });
+  it("does not count what landed on the base branch after the branch point", () => {
+    const d = repo({ "a.ts": "1\n" });
+    gitIn(d, "checkout", "-qb", "feat");
+    write(d, { "b.ts": lines(2) });
+    gitIn(d, "add", "-A");
+    gitIn(d, "commit", "-qm", "feat");
+    gitIn(d, "checkout", "-q", "main");
+    write(d, { "c.ts": lines(500) });
+    gitIn(d, "add", "-A");
+    gitIn(d, "commit", "-qm", "main moved on");
+    gitIn(d, "checkout", "-q", "feat");
+    expect(measure(d, resolveConfig({ base: "main" }))).toMatchObject({ lines: 2, files: 1 });
+  });
 });
 
 describe("evaluate", () => {
@@ -93,6 +106,19 @@ describe("evaluate", () => {
     expect(evaluate(writeCall(d, "x.ts", big), { env: { DIFFCAP_DISABLE: "1" }, overrides: { maxLines: 1 } }).skipped).toMatch(/DIFFCAP_DISABLE/);
     expect(evaluate({ tool_name: "Edit", cwd: d, tool_input: {} }, { env }).skipped).toMatch(/no file path/);
     expect(evaluate({}, { env }).action).toBe("allow");
+  });
+  it("never asks about files git does not count", () => {
+    const d = repo({ ".gitignore": "tmp/\n", "a.ts": "a\n" });
+    const o = { env, overrides: { maxLines: 5 } };
+    expect(evaluate(writeCall(d, "tmp/notes.md", lines(50)), o).skipped).toMatch(/ignored by git/);
+    expect(evaluate(writeCall(d, "new.ts", lines(50)), o).action).toBe("ask");
+    const tracked = { env, overrides: { maxLines: 5, untracked: false } };
+    expect(evaluate(writeCall(d, "new.ts", lines(50)), tracked).skipped).toMatch(/not tracked/);
+    expect(evaluate(writeCall(d, "a.ts", lines(50)), tracked).action).toBe("ask");
+  });
+  it("reads config files that start with a byte order mark", () => {
+    const d = repo({ "package.json": `\uFEFF${JSON.stringify({ name: "x", diffcap: { maxLines: 5 } })}` });
+    expect(evaluate(writeCall(d, "new.ts", lines(50)), { env }).action).toBe("ask");
   });
   it("regression: a path through a symlink or junction to the repo still counts (git reports the real path)", () => {
     const d = repo({ "a.ts": "a\n" });
@@ -242,6 +268,27 @@ describe("approval fingerprint (second audit)", () => {
     expect(evaluate(edit(d, "a.ts", "line 2", "import x;"), o).action).toBe("ask");
     write(d, { "a.ts": ("import x;\n" + lines(5)).replace("line 2", "import x;") });
     expect(evaluate(writeCall(d, "probe.ts", "p\n"), o).action).toBe("allow");
+  });
+  it("recognizes approved edits in files with CRLF line endings", () => {
+    const crlf = (s: string) => s.replace(/\n/g, "\r\n");
+    const d = repo({ "a.ts": crlf(lines(10)), "w.ts": crlf(lines(3)) });
+    write(d, { "b.ts": lines(20, "b") });
+    const o = { env, overrides: { maxLines: 20, step: 10 } };
+    const next = () => writeCall(d, "p.ts", "p\n");
+    expect(evaluate(edit(d, "a.ts", "line 3\nline 4", "x\ny"), o).action).toBe("ask");
+    write(d, { "a.ts": crlf(lines(10).replace("line 3\nline 4", "x\ny")) });
+    expect(evaluate(next(), o).action).toBe("allow");
+
+    gitIn(d, "add", "-A");
+    gitIn(d, "commit", "-qm", "checkpoint");
+    write(d, { "c.ts": lines(20, "c") });
+    expect(evaluate(writeCall(d, "w.ts", lines(5)), o).action).toBe("ask");
+    write(d, { "w.ts": crlf(lines(5)) });
+    expect(evaluate(next(), o).action).toBe("allow");
+
+    write(d, { "r.ts": crlf("a\nb\n".repeat(4)) });
+    const all = { tool_name: "Edit", cwd: d, tool_input: { file_path: "r.ts", old_string: "a\nb", new_string: "c\nd", replace_all: true } };
+    expect(evaluate(all, { env, overrides: { maxLines: 1000 }, state: false }).pending).toMatchObject({ added: 8, deleted: 8 });
   });
   it("Write approval needs the exact requested content", () => {
     const d = repo({ "a.ts": "a\n" });

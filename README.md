@@ -84,7 +84,7 @@ The hook it adds:
 | `maxLines` | 400 | changed lines allowed, added + deleted (like GitHub's "changes") |
 | `maxFiles` | 15 | changed files allowed (edits to already-changed files never trip it) |
 | `mode` | `ask` | `ask` \| `deny` \| `warn` |
-| `base` | `HEAD` | e.g. `origin/main` to cap the whole branch, not just uncommitted work |
+| `base` | `HEAD` | e.g. `origin/main` to cap the whole branch, not just uncommitted work, counted from where the branch left it |
 | `exclude` | `[]` | extra globs (`**`, `*`, `?`, `{a,b}`; no `/` means match the basename) |
 | `step` | maxLines / 2 | ask mode: lines allowed past an approved overrun before asking again |
 

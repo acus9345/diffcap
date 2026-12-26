@@ -60,6 +60,11 @@ export function globToRegExp(glob: string): RegExp {
   const anchored = g.includes("/");
   if (g.startsWith("/")) g = g.slice(1);
   if (g.endsWith("/")) g += "**";
+  const re = globSource(g);
+  return new RegExp(anchored ? `^${re}$` : `(?:^|/)${re}$`);
+}
+
+function globSource(g: string): string {
   let re = "";
   for (let i = 0; i < g.length; i++) {
     const c = g[i]!;
@@ -73,12 +78,12 @@ export function globToRegExp(glob: string): RegExp {
     else if (c === "{") {
       const end = g.indexOf("}", i);
       if (end > i) {
-        re += `(?:${g.slice(i + 1, end).split(",").map((x) => x.replace(/[.+^$()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")).join("|")})`;
+        re += `(?:${g.slice(i + 1, end).split(",").map(globSource).join("|")})`;
         i = end;
       } else re += "\\{";
     } else re += /[.+^$()|[\]\\}]/.test(c) ? `\\${c}` : c;
   }
-  return new RegExp(anchored ? `^${re}$` : `(?:^|/)${re}$`);
+  return re;
 }
 
 export function matchesAny(path: string, globs: RegExp[]): boolean {
