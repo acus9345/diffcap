@@ -1,6 +1,6 @@
 {
   "name": "diffcap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Cap how much an AI coding agent changes before a human looks: a Claude Code PreToolUse hook (and CLI / CI check) that asks or blocks once the working tree passes N changed lines or M files, from git diff --numstat. Cross-platform, zero dependencies.",
   "keywords": [
     "claude-code",
